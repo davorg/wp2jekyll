@@ -1,0 +1,92 @@
+# wp2jekyll
+
+A Perl tool for migrating a WordPress site to Jekyll directly from its database.
+
+The project began with the emergency migration of [Perl Hacks](https://perlhacks.com/) from WordPress to a static Jekyll site in November 2026. Its aim is to preserve published content, existing URLs and historical conversations while removing the need to run WordPress in production.
+
+## What it does
+
+- Exports published posts and pages as HTML with YAML front matter.
+- Preserves supported WordPress post permalinks and nested page paths.
+- Exports categories, tags and explicit excerpts.
+- Exports approved comments and threaded replies as Jekyll data files, retaining comment IDs and nesting depth.
+- Uses WordPress's own `wpautop()` function to reproduce paragraph formatting.
+- Expands basic `child-pages` shortcodes and replaces SlideShare shortcodes with an unavailable-presentation notice.
+
+The converter does not export comment email addresses or IP addresses. Drafts, unapproved comments, pingbacks and trackbacks are excluded.
+
+## Requirements
+
+- Perl 5.36 or later.
+- A MySQL-compatible WordPress database accessible through DBD::MariaDB.
+- The Perl modules listed in `cpanfile`.
+- PHP CLI and a copy of the WordPress source distribution.
+
+Jekyll and Ruby are needed to build the resulting site, not to run the converter.
+
+## Installation
+
+```sh
+git clone https://github.com/davorg/wp2jekyll.git
+cd wp2jekyll
+cpanm --installdeps .
+mkdir -p vendor
+curl -fsSL https://wordpress.org/latest.tar.gz | tar -xz -C vendor
+```
+
+The PHP helper expects `vendor/wordpress/wp-includes/formatting.php`. A running WordPress installation is not required. The download above is unpinned; for reproducible migrations, retain the WordPress version used.
+
+## Usage
+
+Restore a WordPress database backup to a local database server (or use an existing database with read access). Prefer a dedicated read-only database account.
+
+```sh
+perl bin/wp2jekyll --database wordpress --user migration --output ../my-jekyll-site
+```
+
+| Option | Description |
+| --- | --- |
+| `--database` | Database name (required) |
+| `--output` | Destination directory (required) |
+| `--host` | Database host (default: localhost) |
+| `--user` | Database user (default: current environment user) |
+| `--password` | Database password (default: empty) |
+| `--prefix` | WordPress table prefix, including trailing underscore; automatically detected if unambiguous |
+
+Avoid passing sensitive passwords on the command line where possible, as they may be visible in shell history or process listings.
+
+## Output
+
+The destination contains:
+
+- `_posts/YYYY-MM-DD-slug.html` for posts.
+- `path/to/page/index.html` for pages.
+- `_data/comments/ID.yml` for historical comments.
+
+Posts and pages include explicit permalinks, a numeric `wordpress_id` and the `single` layout. Liquid processing is disabled for imported content to preserve literal template syntax.
+
+Comments contain `id`, `parent`, `author`, `url`, `date`, `content` and `depth` fields. They are ordered depth-first for straightforward rendering without recursive Liquid includes.
+
+## Building the Jekyll site
+
+The output is content for a Jekyll site, not a complete standalone site. Supply your own Gemfile, configuration, homepage and theme. The initial migration uses [Minimal Mistakes](https://github.com/mmistakes/minimal-mistakes) and Jekyll 4.4.
+
+Historical comments require a compatible theme include. Use the page's `wordpress_id` (converted to a string) to look up its comment data. Escape comment content until a suitable HTML sanitiser is implemented; never render untrusted historical HTML directly.
+
+A reusable compatibility theme is planned in [#10](https://github.com/davorg/wp2jekyll/issues/10).
+
+## Current limitations
+
+This is an early-stage project, initially tested against one WordPress site.
+
+- Media files and featured images are not migrated. A database backup does not normally contain uploaded image binaries.
+- Only the permalink tokens year, monthnum, day, postname and post_id are currently supported.
+- Most plugin-specific shortcodes, forms, navigation menus, taxonomy archives and legacy feed URLs require additional work.
+- Repeated exports overwrite generated files and do not remove stale files. Back up your destination and review changes before committing.
+- Imported content is not automatically sanitised. Review generated HTML and public comment data before deployment.
+
+See the [issue tracker](https://github.com/davorg/wp2jekyll/issues) for planned improvements and known problems.
+
+## Contributing
+
+Reports from migrations of other WordPress sites are particularly welcome. Please include the relevant permalink structure, WordPress version and a minimal anonymised example where possible. Do not attach private database dumps or credentials.
