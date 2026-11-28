@@ -1,0 +1,371 @@
+
+#!/usr/bin/env perl
+
+use v5.36;
+use utf8;
+
+use DBI;
+use Getopt::Long;
+use Path::Tiny;
+use YAML::XS qw(Dump);
+use HTML::Entities qw(decode_entities encode_entities);
+use Encode qw(encode decode);
+use IPC::Run qw(run);
+use FindBin qw($Bin);
+use JSON::PP ();
+
+$YAML::XS::Boolean = 'JSON::PP';
+
+my %opt = (
+    host => 'localhost',
+    user => $ENV{USER},
+    password => '',
+);
+
+GetOptions(
+    \%opt,
+    'database=s',
+    'host=s',
+    'user=s',
+    'password=s',
+    'prefix=s',
+    'output=s',
+) or die "Invalid options\n";
+
+die "--database and --output are required\n"
+    unless $opt{database} && $opt{output};
+
+my $dbh = DBI->connect(
+    "dbi:MariaDB:database=$opt{database};host=$opt{host}",
+    $opt{user},
+    $opt{password},
+    {
+        RaiseError => 1,
+        PrintError => 0,
+    },
+);
+
+my $prefix = $opt{prefix};
+
+unless (defined $prefix) {
+    my @prefixes = map { s/_options$//r . '_' }
+        grep { /_options$/ }
+        @{ $dbh->selectcol_arrayref('SHOW TABLES') };
+
+    die "Cannot uniquely determine table prefix\n"
+        unless @prefixes == 1;
+
+    $prefix = $prefixes[0];
+}
+
+die "Invalid table prefix\n"
+    unless $prefix =~ /\A[a-zA-Z0-9_]+\z/;
+
+say "WordPress table prefix: $prefix";
+
+my $output = path($opt{output});
+$output->mkpath;
+
+$output->child('_posts')->mkpath;
+$output->child('_data', 'comments')->mkpath;
+
+my $options = $dbh->selectall_hashref(
+    "SELECT option_name, option_value
+     FROM ${prefix}options",
+    'option_name',
+);
+
+my $content = $dbh->selectall_arrayref(
+    "SELECT ID, post_parent, post_type,
+            post_name, post_title, post_content,
+            post_excerpt, post_date, post_author, menu_order
+     FROM ${prefix}posts
+     WHERE post_type IN ('post', 'page')
+       AND post_status = 'publish'
+     ORDER BY ID",
+    { Slice => {} },
+);
+
+my %pages = map { $_->{ID} => $_ }
+    grep { $_->{post_type} eq 'page' } @$content;
+
+my $terms = $dbh->selectall_arrayref(
+    "SELECT r.object_id, t.name, t.slug, x.taxonomy
+     FROM ${prefix}term_relationships r
+     JOIN ${prefix}term_taxonomy x
+       ON r.term_taxonomy_id = x.term_taxonomy_id
+     JOIN ${prefix}terms t
+       ON x.term_id = t.term_id
+     WHERE x.taxonomy IN ('category', 'post_tag')
+     ORDER BY t.name",
+    { Slice => {} },
+);
+
+my %taxonomy;
+
+for my $term (@$terms) {
+    my $key = $term->{taxonomy} eq 'category'
+        ? 'categories'
+        : 'tags';
+
+    push @{ $taxonomy{$term->{object_id}}{$key} },
+        decode_entities($term->{name});
+}
+
+my $comments = $dbh->selectall_arrayref(
+    "SELECT comment_ID, comment_post_ID,
+            comment_author, comment_author_url,
+            comment_date, comment_content,
+            comment_parent
+     FROM ${prefix}comments
+     WHERE comment_approved = '1'
+       AND comment_type IN ('comment', '')
+     ORDER BY comment_date, comment_ID",
+    { Slice => {} },
+);
+
+my %comments;
+
+for my $comment (@$comments) {
+    push @{ $comments{$comment->{comment_post_ID}} }, {
+        id      => 0 + $comment->{comment_ID},
+        parent  => 0 + $comment->{comment_parent},
+        author  => $comment->{comment_author},
+        url     => $comment->{comment_author_url},
+        date    => $comment->{comment_date},
+        content => $comment->{comment_content},
+    };
+}
+
+sub page_permalink ($page, $seen = {}) {
+    my $id = $page->{ID};
+
+    die "Circular page hierarchy at $id\n"
+        if $seen->{$id}++;
+
+    my $slug = $page->{post_name};
+    my $parent = $page->{post_parent};
+
+    return "/$slug/" unless $parent;
+
+    die "Missing parent page $parent for $id\n"
+        unless exists $pages{$parent};
+
+    return page_permalink($pages{$parent}, $seen)
+        . "$slug/";
+}
+
+sub post_permalink ($post) {
+    my ($year, $month, $day) =
+        $post->{post_date} =~ /^(\d{4})-(\d{2})-(\d{2})/;
+
+    my $url = $options->{permalink_structure}{option_value};
+
+    my %tokens = (
+        year     => $year,
+        monthnum => $month,
+        day      => $day,
+        postname => $post->{post_name},
+        post_id  => $post->{ID},
+    );
+
+    $url =~ s/%(\w+)%/
+        exists $tokens{$1}
+            ? $tokens{$1}
+            : die "Unsupported permalink token: $1\n"
+    /gex;
+
+    return $url;
+}
+
+sub write_content ($file, $meta, $body) {
+    my $yaml = decode('UTF-8', Dump($meta));
+
+    $file->parent->mkpath;
+    $file->spew_utf8(
+        $yaml . "---\n\n" . $body . "\n"
+    );
+}
+
+my %count;
+my %written;
+
+for my $post (@$content) {
+    my $id   = $post->{ID};
+    my $slug = $post->{post_name};
+    my $type = $post->{post_type};
+
+    my %meta = (
+        title         => decode_entities($post->{post_title}),
+        wordpress_id  => 0 + $id,
+        layout        => 'single',
+        render_with_liquid => JSON::PP::false(),
+    );
+
+    if ($post->{post_excerpt}) {
+        $meta{excerpt} = $post->{post_excerpt};
+    }
+
+    if ($taxonomy{$id}) {
+        %meta = (%meta, %{ $taxonomy{$id} });
+    }
+
+    my $file;
+
+    if ($type eq 'post') {
+        my ($date) = split / /, $post->{post_date};
+
+        $meta{date} = $post->{post_date};
+        $meta{permalink} = post_permalink($post);
+
+        $file = $output->child(
+            '_posts', "$date-$slug.html"
+        );
+    }
+    else {
+        $meta{permalink} = page_permalink($post);
+
+        my $relative = $meta{permalink};
+        $relative =~ s{^/}{};
+
+        $file = $output->child($relative, 'index.html');
+    }
+
+    die "Duplicate output file: $file\n"
+        if $written{"$file"}++;
+
+    if ($comments{$id}) {
+        $meta{comments} = JSON::PP::true;
+        my $comment_file = $output->child(
+            '_data', 'comments', "$id.yml"
+        );
+
+        $comment_file->spew_raw(
+            Dump(thread_comments($comments{$id}))
+        );
+        $meta{wordpress_comments} = scalar @{ $comments{$id} };
+
+        $count{comments} += @{ $comments{$id} };
+    }
+
+    write_content(
+        $file,
+        \%meta,
+        format_html(expand_shortcodes($post)),
+    );
+
+    $count{$type}++;
+}
+
+say "Migration complete";
+
+for my $type (sort keys %count) {
+    say "$type: $count{$type}";
+}
+
+$dbh->disconnect;
+
+sub format_html ($html) {
+    my $input = encode('UTF-8', $html);
+    my ($output, $error);
+
+    run [
+        'php', "$Bin/wp-format.php"
+    ], \$input, \$output, \$error
+        or die "WordPress formatting failed: $error\n";
+
+    return decode('UTF-8', $output);
+}
+
+sub child_pages ($id, $depth = 1) {
+    return '' if $depth < 1;
+
+    my @children = sort {
+        ($a->{menu_order} // 0) <=> ($b->{menu_order} // 0)
+            || $a->{post_title} cmp $b->{post_title}
+    } grep {
+        $_->{post_parent} == $id
+    } values %pages;
+
+    return '' unless @children;
+
+    my $html = "<ul>\n";
+
+    for my $child (@children) {
+        my $url = encode_entities(page_permalink($child));
+        my $title = encode_entities(
+            decode_entities($child->{post_title})
+        );
+
+        $html .= qq{<li><a href="$url">$title</a>};
+        $html .= child_pages($child->{ID}, $depth - 1);
+        $html .= "</li>\n";
+    }
+
+    return $html . "</ul>\n";
+}
+
+sub expand_shortcodes ($post) {
+    my $html = $post->{post_content};
+
+    $html =~ s{
+        \[child-pages\b([^\]]*)\]
+    }{
+        my $attrs = $1;
+        my ($depth) = $attrs =~ /depth="(\d+)"/;
+        child_pages($post->{ID}, $depth // 1);
+    }gex;
+
+    $html =~ s{
+        \[slideshare\b[^\]]*\]
+    }{
+        <em>Presentation no longer available on SlideShare.</em>
+    }gx;
+
+    return $html;
+}
+
+sub thread_comments ($comments) {
+    my %by_id = map { $_->{id} => $_ } @$comments;
+    my %children;
+    my %seen;
+    my @ordered;
+
+    for my $comment (@$comments) {
+        my $parent = $comment->{parent};
+
+        $parent = 0 unless exists $by_id{$parent};
+
+        push @{ $children{$parent} }, $comment;
+    }
+
+    my $walk;
+    $walk = sub ($parent, $depth) {
+        for my $comment (@{ $children{$parent} // [] }) {
+            next if $seen{$comment->{id}}++;
+
+            push @ordered, {
+                %$comment,
+                depth => $depth,
+            };
+
+            $walk->($comment->{id}, $depth + 1);
+        }
+    };
+
+    $walk->(0, 0);
+
+    # Preserve any comments in malformed or circular threads.
+    for my $comment (@$comments) {
+        next if $seen{$comment->{id}}++;
+
+        push @ordered, {
+            %$comment,
+            depth => 0,
+        };
+    }
+
+    undef $walk;
+
+    return \@ordered;
+}
