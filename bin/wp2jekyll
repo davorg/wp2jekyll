@@ -139,6 +139,55 @@ for my $term (@$terms) {
         decode_entities('' . $term->{name});
 }
 
+# WordPress stores featured images as attachment IDs in post metadata.
+my $featured = $dbh->selectall_arrayref(
+    "SELECT thumb.post_id, thumb.meta_value AS attachment_id,
+            file.meta_value AS image_path
+     FROM ${prefix}postmeta thumb
+     JOIN ${prefix}posts p ON p.ID = thumb.post_id
+     LEFT JOIN ${prefix}posts a
+       ON a.ID = thumb.meta_value AND a.post_type = 'attachment'
+     LEFT JOIN ${prefix}postmeta file
+       ON file.post_id = a.ID AND file.meta_key = '_wp_attached_file'
+     WHERE thumb.meta_key = '_thumbnail_id'
+       AND thumb.meta_value > 0
+       AND p.post_type IN ('post', 'page')
+       AND p.post_status = 'publish'
+     ORDER BY thumb.meta_id, file.meta_id",
+    { Slice => {} },
+);
+
+my $upload_url = $options->{upload_url_path}{option_value} // '';
+unless (length $upload_url) {
+    my $siteurl = $options->{siteurl}{option_value}
+        || $options->{home}{option_value} || '';
+    $siteurl =~ s{/$}{};
+    my $upload_path = $options->{upload_path}{option_value} // '';
+    $upload_path = 'wp-content/uploads'
+        unless length($upload_path) && $upload_path !~ m{^/};
+    $upload_url = "$siteurl/$upload_path";
+}
+$upload_url =~ s{/+$}{};
+
+# Keep local URLs relative to the site's base URL for local Jekyll builds.
+my $home_url = $options->{home}{option_value} // '';
+$home_url =~ s{/+$}{};
+if (length $home_url) {
+    $upload_url =~ s{^\Q$home_url\E(?=/|$)}{};
+}
+
+my %featured_images;
+for my $image (@$featured) {
+    my $id = $image->{post_id};
+    next if exists $featured_images{$id};
+    my $file = $image->{image_path};
+    unless (defined $file && length $file) {
+        warn "Missing featured image attachment $image->{attachment_id} for post $id\n";
+        next;
+    }
+    $featured_images{$id} = "$upload_url/$file";
+}
+
 my $comments = $dbh->selectall_arrayref(
     "SELECT comment_ID, comment_post_ID,
             comment_author, comment_author_url,
@@ -226,7 +275,7 @@ sub write_content ($file, $meta, $body) {
     );
 }
 
-my %count;
+my %count = (featured_images => 0);
 my %written;
 
 for my $post (@$content) {
@@ -247,6 +296,14 @@ for my $post (@$content) {
 
     if ($taxonomy{$id}) {
         %meta = (%meta, %{ $taxonomy{$id} });
+    }
+
+    if (exists $featured_images{$id}) {
+        $meta{header} = {
+            image  => $featured_images{$id},
+            teaser => $featured_images{$id},
+        };
+        $count{featured_images}++;
     }
 
     my $file;
