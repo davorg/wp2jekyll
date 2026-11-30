@@ -30,6 +30,7 @@ GetOptions(
     'password=s',
     'prefix=s',
     'output=s',
+    'scaffold!',
 ) or die "Invalid options\n";
 
 die "--database and --output are required\n"
@@ -257,6 +258,8 @@ for my $post (@$content) {
     $count{$type}++;
 }
 
+generate_scaffold() if $opt{scaffold};
+
 say "Migration complete";
 
 for my $type (sort keys %count) {
@@ -368,4 +371,135 @@ sub thread_comments ($comments) {
     undef $walk;
 
     return \@ordered;
+}
+
+# Scaffold files are deliberately created only when absent.
+sub scaffold_file ($relative, $body) {
+    my $file = $output->child($relative);
+    if ($file->exists || $file->is_symlink) {
+        say "Keeping existing $relative";
+        return;
+    }
+    $file->parent->mkpath;
+    $file->spew_utf8($body);
+    say "Created $relative";
+}
+
+sub scaffold_page ($relative, $meta) {
+    scaffold_file($relative, decode('UTF-8', Dump($meta)) . "---\n");
+}
+
+sub generate_scaffold {
+    my $home = $options->{home}{option_value} // '';
+    $home =~ s{/$}{};
+    die "Cannot scaffold: unsupported WordPress home URL: $home\n"
+        unless $home =~ m{\A(https?://([a-zA-Z0-9.-]+))(/[^?#]*)?\z};
+    my ($url, $domain, $baseurl) = ($1, $2, $3 // '');
+    my $config = {
+        title => decode_entities($options->{blogname}{option_value} // ''),
+        description => decode_entities($options->{blogdescription}{option_value} // ''),
+        url => $url,
+        baseurl => $baseurl,
+        remote_theme => 'davorg/minimal-improvements@v0.2.0',
+        include => ['_pages'],
+        paginate => 10,
+        paginate_path => '/page:num/',
+        search => JSON::PP::true,
+        plugins => [qw(jekyll-remote-theme jekyll-include-cache jekyll-paginate jekyll-feed jekyll-sitemap)],
+        comments => { provider => 'wordpress' },
+        category_archive => { type => 'liquid', path => '/categories/' },
+        tag_archive => { type => 'liquid', path => '/tags/' },
+        defaults => [{ scope => { path => '', type => 'posts' },
+            values => { layout => 'single', show_date => JSON::PP::true } }],
+        exclude => [qw(Gemfile Gemfile.lock README.md vendor)],
+    };
+    my $zone = $options->{timezone_string}{option_value};
+    $config->{timezone} = $zone if $zone;
+    scaffold_file('_config.yml', decode('UTF-8', Dump($config)));
+    scaffold_file('Gemfile', <<'GEMS');
+source "https://rubygems.org"
+gem "jekyll", "~> 4.4"
+group :jekyll_plugins do
+  gem "jekyll-remote-theme"
+  gem "jekyll-include-cache"
+  gem "jekyll-paginate"
+  gem "jekyll-feed"
+  gem "jekyll-sitemap"
+  gem "jekyll-gist"
+  gem "jekyll-seo-tag"
+end
+gem "webrick"
+gem "csv"
+gem "bigdecimal"
+GEMS
+    scaffold_page('index.html', { layout => 'home' });
+    my @nav;
+    for my $archive (
+        ['categories', 'Categories', 'categories'],
+        ['tags', 'Tags', 'tags'],
+        ['year-archive', 'Posts by year', 'posts'],
+    ) {
+        my ($slug, $title, $layout) = @$archive;
+        my $permalink = "/$slug/";
+        scaffold_page("_pages/$slug.md", {
+            title => $title, layout => $layout, permalink => $permalink,
+        });
+        push @nav, { title => $title, url => $permalink };
+    }
+    scaffold_file('_data/navigation.yml', decode('UTF-8', Dump({ main => \@nav })));
+    scaffold_file('CNAME', "$domain\n") unless length $baseurl;
+    scaffold_file('.gitignore', "_site/\n.sass-cache/\n.jekyll-cache/\n.jekyll-metadata\n.bundle/\nvendor/bundle/\n");
+    scaffold_file('.github/workflows/jekyll.yml', <<'WORKFLOW');
+name: Deploy Jekyll site
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: ruby/setup-ruby@v1
+        with:
+          ruby-version: '4.0'
+          bundler-cache: true
+
+      - uses: actions/configure-pages@v5
+
+      - name: Build Jekyll site
+        run: bundle exec jekyll build
+        env:
+          JEKYLL_ENV: production
+
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: _site
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+
+    steps:
+      - name: Deploy
+        id: deployment
+        uses: actions/deploy-pages@v4
+WORKFLOW
 }
