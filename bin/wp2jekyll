@@ -181,7 +181,19 @@ sub post_permalink ($post) {
 }
 
 sub write_content ($file, $meta, $body) {
-    my $yaml = decode('UTF-8', Dump($meta));
+    # JSON flow sequences are valid YAML and explicitly quote every
+    # taxonomy name, avoiding YAML 1.1/1.2 implicit typing differences.
+    my %frontmatter = %$meta;
+    my @taxonomy_lines;
+    for my $key (qw(categories tags)) {
+        next unless exists $frontmatter{$key};
+        my $names = delete $frontmatter{$key};
+        push @taxonomy_lines, "$key: " . JSON::PP->new->encode(
+            [map { '' . $_ } @$names]
+        ) . "\n";
+    }
+    my $yaml = decode('UTF-8', Dump(\%frontmatter))
+        . join('', @taxonomy_lines);
 
     $file->parent->mkpath;
     $file->spew_utf8(
