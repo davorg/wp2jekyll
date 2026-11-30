@@ -17,6 +17,8 @@ use JSON::PP ();
 $YAML::XS::Boolean = 'JSON::PP';
 $YAML::XS::QuoteNumericStrings = 1;
 
+our $VERSION = '0.2.0';
+
 my %opt = (
     host => 'localhost',
     user => $ENV{USER},
@@ -32,7 +34,31 @@ GetOptions(
     'prefix=s',
     'output=s',
     'scaffold!',
+    'help|h',
+    'version|v',
 ) or die "Invalid options\n";
+
+if ($opt{version}) {
+    say "wp2jekyll $VERSION";
+    exit 0;
+}
+
+if ($opt{help}) {
+    print <<'HELP';
+Usage: wp2jekyll --database NAME --output DIR [options]
+
+  --database NAME   WordPress database (required)
+  --output DIR      Destination directory (required)
+  --host HOST       Database host (default: localhost)
+  --user USER       Database user (default: current environment user)
+  --password PASS   Database password (default: empty)
+  --prefix PREFIX   WordPress table prefix (default: auto-detect)
+  --scaffold        Generate missing Jekyll site files
+  -h, --help        Show this help
+  -v, --version     Show program version
+HELP
+    exit 0;
+}
 
 die "--database and --output are required\n"
     unless $opt{database} && $opt{output};
