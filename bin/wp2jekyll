@@ -15,6 +15,7 @@ use FindBin qw($Bin);
 use JSON::PP ();
 
 $YAML::XS::Boolean = 'JSON::PP';
+$YAML::XS::QuoteNumericStrings = 1;
 
 my %opt = (
     host => 'localhost',
@@ -110,7 +111,7 @@ for my $term (@$terms) {
         : 'tags';
 
     push @{ $taxonomy{$term->{object_id}}{$key} },
-        decode_entities($term->{name});
+        decode_entities('' . $term->{name});
 }
 
 my $comments = $dbh->selectall_arrayref(
