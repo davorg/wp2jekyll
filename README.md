@@ -46,6 +46,7 @@ perl bin/wp2jekyll --database wordpress --user migration --output ../my-jekyll-s
 
 | Option | Description |
 | --- | --- |
+| `--scaffold` | Generate missing Jekyll site files using Minimal Improvements |
 | `--database` | Database name (required) |
 | `--output` | Destination directory (required) |
 | `--host` | Database host (default: localhost) |
@@ -69,9 +70,11 @@ Comments contain `id`, `parent`, `author`, `url`, `date`, `content` and `depth` 
 
 ## Building the Jekyll site
 
-The output is content for a Jekyll site, not a complete standalone site. Supply your own Gemfile, configuration, homepage and theme. The initial migration uses [Minimal Mistakes](https://github.com/mmistakes/minimal-mistakes) and Jekyll 4.4.
+By default the output is content for an existing Jekyll site. Add `--scaffold` to generate missing site files: configuration based on WordPress options, Gemfile, paginated homepage, category/tag/year indexes, navigation, CNAME (root sites only), gitignore and GitHub Pages Actions workflow. Existing scaffold files are retained. The scaffold uses Minimal Improvements v0.2.0 and Jekyll 4.4. Review configuration and enable GitHub Actions as the Pages source before deployment.
 
-Historical comments require a compatible theme include. Use the page's `wordpress_id` (converted to a string) to look up its comment data. Escape comment content until a suitable HTML sanitiser is implemented; never render untrusted historical HTML directly.
+Individual legacy taxonomy URLs and media files are not yet migrated. Configure analytics and author details manually.
+
+Historical comments use the WordPress provider in Minimal Improvements; other themes require a compatible include. Use the page's `wordpress_id` (converted to a string) to look up its comment data. Escape comment content until a suitable HTML sanitiser is implemented; never render untrusted historical HTML directly.
 
 A reusable compatibility theme is planned in [#10](https://github.com/davorg/wp2jekyll/issues/10).
 
