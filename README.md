@@ -46,6 +46,8 @@ perl bin/wp2jekyll --database wordpress --user migration --output ../my-jekyll-s
 
 | Option | Description |
 | --- | --- |
+| `-h`, `--help` | Show usage and options |
+| `-v`, `--version` | Show program version |
 | `--scaffold` | Generate missing Jekyll site files using Minimal Improvements |
 | `--database` | Database name (required) |
 | `--output` | Destination directory (required) |
