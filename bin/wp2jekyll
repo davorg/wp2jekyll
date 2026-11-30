@@ -406,6 +406,11 @@ sub generate_scaffold {
         paginate_path => '/page:num/',
         search => JSON::PP::true,
         plugins => [qw(jekyll-remote-theme jekyll-include-cache jekyll-paginate jekyll-feed jekyll-sitemap)],
+        author => {
+            name => 'Your Name',
+            bio => 'A short biography goes here.',
+            location => 'Your Location',
+        },
         comments => { provider => 'wordpress' },
         category_archive => { type => 'liquid', path => '/categories/' },
         tag_archive => { type => 'liquid', path => '/tags/' },
@@ -415,7 +420,16 @@ sub generate_scaffold {
     };
     my $zone = $options->{timezone_string}{option_value};
     $config->{timezone} = $zone if $zone;
-    scaffold_file('_config.yml', decode('UTF-8', Dump($config)));
+    my $config_yaml = decode('UTF-8', Dump($config));
+    $config_yaml .= <<'ANALYTICS';
+
+# Google Analytics 4: uncomment and replace the measurement ID.
+# analytics:
+#   provider: google-gtag
+#   google:
+#     tracking_id: "G-XXXXXXXXXX"
+ANALYTICS
+    scaffold_file('_config.yml', $config_yaml);
     scaffold_file('Gemfile', <<'GEMS');
 source "https://rubygems.org"
 gem "jekyll", "~> 4.4"
