@@ -376,7 +376,7 @@ sub thread_comments ($comments) {
 # Scaffold files are deliberately created only when absent.
 sub scaffold_file ($relative, $body) {
     my $file = $output->child($relative);
-    if ($file->exists || $file->is_symlink) {
+    if (-e $file || -l $file) {
         say "Keeping existing $relative";
         return;
     }
