@@ -80,11 +80,22 @@ Historical comments use the WordPress provider in Minimal Improvements; other th
 
 A reusable compatibility theme is planned in [#10](https://github.com/davorg/wp2jekyll/issues/10).
 
+## Auditing media
+
+Copy the WordPress uploads directory into the Jekyll source tree, preserving its paths, then build the site. Audit the built output using:
+
+```sh
+bundle exec jekyll build
+perl /path/to/wp2jekyll/bin/audit-media --site _site --url https://example.org/
+```
+
+Supply the actual public site URL, including any base path. The utility checks local image, audio, video, object, social-preview and downloadable media references in rendered HTML, including responsive image candidates. Missing paths are grouped with referring HTML filenames and line numbers. External references are counted but not fetched. Exit status 0 means no missing references were found; 1 means missing media. No database connection is needed. CSS and JavaScript-generated references are not inspected.
+
 ## Current limitations
 
 This is an early-stage project, initially tested against one WordPress site.
 
-- Media files and featured images are not migrated. A database backup does not normally contain uploaded image binaries.
+- Featured image metadata is migrated, but media binaries must be copied separately. A database backup does not normally contain uploaded image binaries.
 - Only the permalink tokens year, monthnum, day, postname and post_id are currently supported.
 - Most plugin-specific shortcodes, forms, navigation menus, taxonomy archives and legacy feed URLs require additional work.
 - Repeated exports overwrite generated files and do not remove stale files. Back up your destination and review changes before committing.
