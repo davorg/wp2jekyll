@@ -510,7 +510,13 @@ sub generate_scaffold {
         category_archive => { type => 'liquid', path => '/categories/' },
         tag_archive => { type => 'liquid', path => '/tags/' },
         defaults => [{ scope => { path => '', type => 'posts' },
-            values => { layout => 'single', show_date => JSON::PP::true } }],
+            values => {
+              layout    => 'single',
+              read_time => JSON::PP::true,
+              related   => JSON::PP::true,
+              show_date => JSON::PP::true,
+            }
+        }],
         exclude => [qw(Gemfile Gemfile.lock README.md vendor)],
     };
     my $zone = $options->{timezone_string}{option_value};
