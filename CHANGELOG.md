@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.3.0 — 2026-12-01
+
+- Migrate featured image metadata to `header.image` and `header.teaser` (#2).
+- Add standalone `bin/audit-media` to report missing local media in built Jekyll sites (#15).
+- Enable dates, reading time and related posts in generated scaffold defaults (#16).
+- Validate migration and media auditing against Perl Hacks and Davblog.
+
 ## 0.2.0 — 2026-11-30
 
 - Optional Jekyll site scaffolding with Minimal Improvements v0.2.0.
