@@ -1,0 +1,126 @@
+#!/usr/bin/env perl
+
+use v5.36;
+use Getopt::Long;
+use Path::Tiny;
+use HTML::Parser;
+use URI;
+use URI::Escape qw(uri_unescape);
+use Encode qw(decode FB_CROAK);
+
+my ($site, $url, $help);
+GetOptions('site=s' => \$site, 'url=s' => \$url, 'help|h' => \$help)
+    or exit 2;
+
+if ($help) {
+    say 'Usage: audit-media --site DIR --url https://example.org/';
+
+    say 'Audit a built Jekyll site (normally _site). Exit 1 for missing media.';
+    exit 0;
+}
+die "--site and --url are required\n" unless $site && $url;
+my $root = path($site)->absolute;
+die "Not a built site directory: $root\n" unless $root->is_dir;
+my $base = URI->new($url);
+die "--url must be an HTTP(S) site URL without query or fragment\n"
+    unless ($base->scheme // '') =~ /\Ahttps?\z/i
+        && $base->host && !defined($base->query) && !defined($base->fragment);
+my $prefix = $base->path // '';
+$prefix =~ s{/+\z}{};
+$base->path("$prefix/");
+
+my ($pages, $local, $external, $missing) = (0, 0, 0, 0);
+my %missing;
+my $media = qr{\.(?:avif|bmp|gif|ico|jpe?g|png|svg|webp|tiff?|heic|pdf|zip|gz|tar|7z|rar|docx?|xlsx?|pptx?|od[stp]|epub|mobi|mp[34]|m4[av]|ogg|og[av]|opus|wav|flac|webm|mov|avi|wmv|vtt|srt|woff2?|ttf|otf)\z}i;
+
+my $iter = $root->iterator({ recurse => 1 });
+while (my $file = $iter->()) {
+    next unless $file->is_file && $file->basename =~ /\.html?\z/i;
+    ++$pages;
+    my $relative = $file->relative($root)->stringify;
+    my $page_url = $base->clone;
+    $page_url->path("$prefix/$relative");
+    my @refs;
+    my $document_base;
+    my $parser = HTML::Parser->new(api_version => 3);
+    $parser->handler(start => sub ($tag, $attr, $line) {
+        if ($tag eq 'base' && defined $attr->{href}) {
+            $document_base //= URI->new_abs($attr->{href}, $page_url);
+        }
+        for my $key (qw(src data-src poster data-original data-lazy-src)) {
+            push @refs, [$attr->{$key}, $line, 0]
+                if defined $attr->{$key}
+                && ($tag =~ /\A(?:img|source|video|audio|track|embed)\z/
+                    || ($tag eq 'input' && ($attr->{type} // '') eq 'image'));
+        }
+        for my $key (qw(srcset data-srcset)) {
+            next unless defined $attr->{$key};
+            # A URL token may contain commas (notably data URLs).
+            my $set = $attr->{$key};
+            while ($set =~ /\S/) {
+                $set =~ s/\A[\s,]+//;
+                last unless length $set;
+                $set =~ s/\A(\S+)// or last;
+                my $candidate = $1;
+                my $ended = $candidate =~ s/,+\z//;
+                push @refs, [$candidate, $line, 0];
+                $set =~ s/\A[^,]*,?// unless $ended;
+            }
+        }
+        push @refs, [$attr->{href}, $line, 1]
+            if $tag eq 'a' && defined $attr->{href};
+        push @refs, [$attr->{data}, $line, 0]
+            if $tag eq 'object' && defined $attr->{data};
+        push @refs, [$attr->{content}, $line, 0]
+            if $tag eq 'meta' && defined $attr->{content}
+                && ($attr->{property} // $attr->{name} // '') =~
+                    /\A(?:og:image(?::(?:url|secure_url))?|twitter:image(?::src)?)\z/i;
+    }, 'tagname, attr, line');
+    $parser->parse_file("$file") or die "Cannot parse $file: $!\n";
+
+    for my $ref (@refs) {
+        my ($raw, $line, $link) = @$ref;
+        $raw =~ s/\A\s+|\s+\z//g;
+        next if $raw eq '' || $raw =~ /\A#/;
+        my $uri = URI->new_abs($raw, $document_base // $page_url);
+        next unless ($uri->scheme // '') =~ /\Ahttps?\z/i;
+        my $path = uri_unescape($uri->path // '');
+        # URI paths are UTF-8 percent encoded; retain bytes for filesystem access.
+        next if $link && $path !~ $media && $path !~ m{/wp-content/uploads/};
+        if (lc($uri->host // '') ne lc($base->host)
+            || ($uri->port != $base->port
+                && !($uri->port == 80 && $base->port == 443)
+                && !($uri->port == 443 && $base->port == 80))) {
+            ++$external;
+            next;
+        }
+        ++$local;
+        my $target = $path;
+        my $inside = !$prefix || $target =~ s/\A\Q$prefix\E(?=\/|\z)//;
+        $target =~ s{\A/+}{};
+        my @parts;
+        for my $part (split m{/}, $target) {
+            next if $part eq '' || $part eq '.';
+            if ($part eq '..') {
+                if (@parts) { pop @parts }
+                else { $inside = 0 }
+            } else { push @parts, $part }
+        }
+        next if $inside && @parts && $target !~ /\0/
+            && $root->child(@parts)->is_file;
+        ++$missing;
+        push @{ $missing{$path} }, "$relative:$line";
+    }
+}
+die "No HTML pages found in $root; build the site first\n" unless $pages;
+for my $path (sort keys %missing) {
+    my %seen;
+    my @locations = grep { !$seen{$_}++ } @{ $missing{$path} };
+    say "MISSING $path";
+    say "  $_" for @locations;
+}
+say "HTML pages: $pages";
+say "Local media references: $local";
+say "External media references (not checked): $external";
+say "Missing references: $missing (" . scalar(keys %missing) . " distinct paths)";
+exit($missing ? 1 : 0);
