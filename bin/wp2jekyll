@@ -16,7 +16,7 @@ use JSON::PP ();
 $YAML::XS::Boolean = 'JSON::PP';
 $YAML::XS::QuoteNumericStrings = 1;
 
-our $VERSION = '0.2.0';
+our $VERSION = '0.3.0';
 
 my %opt = (
     host => 'localhost',
