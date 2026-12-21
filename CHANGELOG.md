@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- Pin new scaffolds to Minimal Improvements v1.0.0 and use its canonical skin setting.
+- Enable list thumbnails and homepage/post author profiles; disable previous/next links for standalone pages while keeping numbered homepage pagination.
+- Include optional homepage, sharing and icon configuration examples, preserving existing scaffold files.
+- Add database-free integration checks for scaffolding and preservation of existing files.
+
 ## 0.3.0 — 2026-12-01
 
 - Migrate featured image metadata to `header.image` and `header.teaser` (#2).

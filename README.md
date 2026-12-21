@@ -72,13 +72,36 @@ Comments contain `id`, `parent`, `author`, `url`, `date`, `content` and `depth` 
 
 ## Building the Jekyll site
 
-By default the output is content for an existing Jekyll site. Add `--scaffold` to generate missing site files: configuration based on WordPress options, Gemfile, paginated homepage, category/tag/year indexes, navigation, CNAME (root sites only), gitignore and GitHub Pages Actions workflow. Existing scaffold files are retained. The scaffold uses Minimal Improvements v0.2.0 and Jekyll 4.4. Review configuration and enable GitHub Actions as the Pages source before deployment.
+By default the output is content for an existing Jekyll site. Add `--scaffold` to generate missing site files: configuration based on WordPress options, Gemfile, paginated homepage, category/tag/year indexes, navigation, CNAME (root sites only), gitignore and GitHub Pages Actions workflow. Existing scaffold files are retained. The scaffold pins [Minimal Improvements v1.0.0](https://github.com/davorg/minimal-improvements/releases/tag/v1.0.0) and uses Jekyll 4.4. Review configuration and enable GitHub Actions as the Pages source before deployment.
+
+New scaffolds use `minimal_improvements_skin: default`, show featured-image
+thumbnails in lists, and enable the author profile on the homepage and posts.
+Replace the author placeholders in `_config.yml` before publishing, or set
+`author_profile: false` in the homepage and post defaults to hide them.
+Standalone pages opt out of previous/next document links with
+`post_pagination: false`; numbered homepage pagination remains enabled.
+
+Commented examples show optional homepage features/cards, sharing services,
+browser icons and Google Analytics. Homepage features and cards count toward
+the existing ten-post page size. Only configure icons after copying the assets;
+ads and analytics remain unconfigured until you opt in. These defaults apply
+only to newly created scaffold files and do not rewrite an existing site's
+configuration or homepage.
 
 Individual legacy taxonomy URLs and media files are not yet migrated. Configure analytics and author details manually.
 
 Historical comments use the WordPress provider in Minimal Improvements; other themes require a compatible include. Use the page's `wordpress_id` (converted to a string) to look up its comment data. Escape comment content until a suitable HTML sanitiser is implemented; never render untrusted historical HTML directly.
 
-A reusable compatibility theme is planned in [#10](https://github.com/davorg/wp2jekyll/issues/10).
+The reusable compatibility theme described in [#10](https://github.com/davorg/wp2jekyll/issues/10)
+is now [Minimal Improvements](https://github.com/davorg/minimal-improvements).
+It supplies comment rendering and the optional site features above without
+requiring copied theme layouts or includes.
+
+Run the scaffold checks without a WordPress database or PHP installation:
+
+```sh
+prove -lv t/scaffold.t
+```
 
 ## Auditing media
 

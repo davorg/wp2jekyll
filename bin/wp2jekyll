@@ -495,7 +495,9 @@ sub generate_scaffold {
         description => decode_entities($options->{blogdescription}{option_value} // ''),
         url => $url,
         baseurl => $baseurl,
-        remote_theme => 'davorg/minimal-improvements@v0.2.0',
+        remote_theme => 'davorg/minimal-improvements@v1.0.0',
+        minimal_improvements_skin => 'default',
+        list_teasers => JSON::PP::true,
         include => ['_pages'],
         paginate => 10,
         paginate_path => '/page:num/',
@@ -515,21 +517,40 @@ sub generate_scaffold {
               read_time => JSON::PP::true,
               related   => JSON::PP::true,
               show_date => JSON::PP::true,
+              author_profile => JSON::PP::true,
             }
+        }, { scope => { path => '', type => 'pages' },
+            values => { post_pagination => JSON::PP::false }
         }],
         exclude => [qw(Gemfile Gemfile.lock README.md vendor)],
     };
     my $zone = $options->{timezone_string}{option_value};
     $config->{timezone} = $zone if $zone;
     my $config_yaml = decode('UTF-8', Dump($config));
-    $config_yaml .= <<'ANALYTICS';
+    $config_yaml .= <<'CUSTOMISATION';
+
+# Optional homepage presentation; these are included in the paginate total.
+# home:
+#   feature_latest: true
+#   card_count: 3
+
+# Optional sharing services (also set share: true for the relevant posts).
+# share_services: [facebook, linkedin, bluesky]
+
+# Optional browser icons: configure only assets you have copied into the site.
+# head:
+#   icons:
+#     - url: /favicon.ico
+#       type: image/x-icon
+#   manifest: /site.webmanifest
+#   theme_color: "#ffffff"
 
 # Google Analytics 4: uncomment and replace the measurement ID.
 # analytics:
 #   provider: google-gtag
 #   google:
 #     tracking_id: "G-XXXXXXXXXX"
-ANALYTICS
+CUSTOMISATION
     scaffold_file('_config.yml', $config_yaml);
     scaffold_file('Gemfile', <<'GEMS');
 source "https://rubygems.org"
@@ -547,7 +568,9 @@ gem "webrick"
 gem "csv"
 gem "bigdecimal"
 GEMS
-    scaffold_page('index.html', { layout => 'home' });
+    scaffold_page('index.html', {
+        layout => 'home', author_profile => JSON::PP::true,
+    });
     my @nav;
     for my $archive (
         ['categories', 'Categories', 'categories'],
